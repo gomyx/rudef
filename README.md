@@ -1,89 +1,63 @@
 # rudef
 
-rudef: point it at your measured quantities, get a list of duration text findings, nothing more.
+Spreadsheet formula auditor CLI: rudef opens an xlsx workbook and finds the cells where a pattern of formulas quietly breaks.
 
-rudef - duration text for measured quantities, in TypeScript
+## The kind of mistake it finds
 
-## More docs
-
-- [Usage](./USAGE.md)
-- [Design](./DESIGN.md)
-
-## Motivation
-
-It is easy to assume this is solved. It is not: dimensionless ratios still need a stated base to compare, while the abbreviation m can mean metre or minute depending on context.
+Four hundred rows compute `=B2*C2`, and row 217 contains a typed number because somebody overrode it in a hurry. A sum stops at row 500 while the data now reaches 540. Neither shows an error, and the total looks plausible.
 
 ## Running it
 
 ```sh
-npx rudef sample.units
+rudef budget.xlsx
 ```
 
-From code:
-
-```ts
-import { run } from "./index";
-
-process.exitCode = run(["--fail-fast", "sample.units"]);
+```
+Sheet1!D217   constant inside a formula column (neighbours multiply B and C)
+Sheet1!D543   SUM ends at row 500, data continues to 540
+Rates!B4      number stored as text, ignored by 12 dependents
+Plan!F9       reference to a hidden sheet
+Plan!G2:G80   VLOOKUP with approximate match on unsorted keys
 ```
 
-Exit codes: 0 clean, 1 findings, 2 unreadable input.
+## Method
 
-## What it catches
+Formulas are rewritten in relative form, so that `=B2*C2` in one row and `=B3*C3` in the next compare as identical. Columns and rows where one form dominates are treated as regions, and the odd cells inside them are reported. Range ends are checked against the extent of adjacent data.
 
-- US customary and imperial gallons differ by about 20 percent.
-- KB means 1000 bytes and KiB means 1024, and tools mix them freely.
-- Floating-point rounding makes repeated unit conversion drift.
-- Fahrenheit-Celsius conversion has an offset, so ratios do not survive it.
-
-## Getting it
+## Install
 
 ```sh
-npm install github:gomyx/rudef
+dotnet tool install --add-source ./nupkg rudef
 ```
 
-Single file, standard library only. Works on Node 20 or newer.
+The workbook is parsed directly from its XML parts. Excel is not needed, macros are never run and the file is opened read only.
 
-## Flags
+## Settings
 
-| Option | Effect |
-|---|---|
-| `--silent` | suppress output; rely on the exit code |
-| `--fail-fast` | stop at the first finding |
-| `--format ndjson` | one JSON object per finding |
-| `-` | read from stdin |
+- `--sheet Plan` limits the run to one tab.
+- `--min-region 6` sets how many matching neighbours make a pattern.
+- `--map Total` prints the chain of cells feeding a named result.
+- `--diff last.xlsx` lists formulas that changed between two versions.
+- `--accept rudef.ok` hides reviewed cells.
 
-## Known gaps
+`--map` is worth a look before trusting an important figure, since it shows at once when an input comes from a sheet nobody remembers.
 
-Speed is secondary to correct, repeatable results.
+## Exit codes
 
-## Helping out
+0 nothing suspicious, 1 findings, 2 the file is encrypted or not a workbook.
 
-If it mis-reports something, attach the input; that is all I need.
+## What a finding means
 
-## Notes on measured quantities
+A flagged cell is unusual, which is different from wrong. Deliberate overrides are common in forecasts. Record them in the accept file with a short note, and the next run will stay silent about them while still catching new ones.
 
-Dimensionless ratios still need a stated base to compare. The abbreviation m can mean metre or minute depending on context. US customary and imperial gallons differ by about 20 percent. KB means 1000 bytes and KiB means 1024, and tools mix them freely. Floating-point rounding makes repeated unit conversion drift. Fahrenheit-Celsius conversion has an offset, so ratios do not survive it.
+## Limits
 
-## Sample output
+Cached values may be stale if another program wrote the file without recalculating, and rudef does not evaluate formulas itself. Pivot tables, external links and dynamic array spills are listed but not analysed. Logic errors that are applied consistently, such as using the wrong tax rate in every row, look perfectly regular and pass. A short list of expected totals, checked by a person who knows the business, remains the best defence against that sort of mistake.
 
-```
-rudef [pass] quantity #1: dimensionless ratios still need a stated base to compare
-rudef [pass] quantity #2: the abbreviation m can mean metre or minute depending on con
-rudef [pass] quantity #3: US customary and imperial gallons differ by about 20 percent
-rudef [repair] quantity #4: kB means 1000 bytes and KiB means 1024, and tools mix them f
-rudef [note] quantity #5: floating-point rounding makes repeated unit conversion drift
-rudef [pass] quantity #6: Fahrenheit-Celsius conversion has an offset, so ratios do no
-```
+## Habit
 
-## Tests
+Run the diff mode before sending a new version to anyone. Ten seconds of reading a list of changed formulas catches the accidental edit that a visual scan of the sheet never will.
 
-Each rule has a fixture under tests/ and an expected report; the runner diffs them exactly. A fixed bug gets a new fixture.
+## Setting up a shared workbook
 
-## Choices made
-
-Findings go to stdout, diagnostics to stderr. Output is ordered and reproducible. Strict by default, with flags to loosen.
-
-## History
-
-- v0.1.0: initial tagged release.
+A few conventions make the audit far more useful. Keep inputs on their own sheet, give important totals defined names and avoid merged cells inside data areas, since they interrupt the regions the tool tries to recognise. Mark assumptions with a consistent fill colour and pass `--inputs FFF2CC`, and any formula found in a coloured cell, or any bare number outside one, is reported.
